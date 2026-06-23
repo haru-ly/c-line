@@ -36,6 +36,13 @@ const $ = (id) => document.getElementById(id);
 function isAdmin() { return currentProfile && ADMIN_ROLES.includes(currentProfile.role); }
 function canCreateRoom() { return currentProfile && CREATOR_ROLES.includes(currentProfile.role); }
 function isJoined(roomId) { return currentProfile && Array.isArray(currentProfile.joinedRooms) && currentProfile.joinedRooms.includes(roomId); }
+function canManageRoom(room) { return room && (isAdmin() || room.createdBy === currentUser.uid); }
+function generateRandomCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let code = "";
+  for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  return code;
+}
 
 /* ---------------- 로그인 ---------------- */
 
@@ -133,6 +140,7 @@ async function openRoom(roomId) {
   $("chat-view").classList.remove("hidden");
   $("chat-room-name").textContent = room.name;
   $("chat-room-meta").textContent = room.code ? "입장 코드 있음" : "공개 채팅방";
+  $("room-settings-btn").classList.toggle("hidden", !canManageRoom(room));
 
   if (unsubMessages) unsubMessages();
   const q = query(collection(db, "chatrooms", roomId, "messages"), orderBy("createdAt", "asc"));
@@ -209,6 +217,7 @@ $("send-form").addEventListener("submit", async (e) => {
 /* ---------------- 채팅방 생성 ---------------- */
 
 $("create-room-btn").addEventListener("click", () => openModal("create-room-modal"));
+$("new-room-random").addEventListener("click", () => { $("new-room-code").value = generateRandomCode(); });
 
 $("create-room-confirm").addEventListener("click", async () => {
   const name = $("new-room-name").value.trim();
@@ -234,6 +243,53 @@ $("create-room-confirm").addEventListener("click", async () => {
     closeModal("create-room-modal");
   } catch (e) {
     $("create-room-error").textContent = "생성 실패: " + e.message;
+  }
+});
+
+/* ---------------- 채팅방 수정/삭제 ---------------- */
+
+$("room-settings-btn").addEventListener("click", () => {
+  const room = allRooms.find(r => r.id === currentRoomId);
+  if (!room || !canManageRoom(room)) return;
+  $("edit-room-name").value = room.name;
+  $("edit-room-code").value = room.code || "";
+  $("edit-room-error").textContent = "";
+  openModal("edit-room-modal");
+});
+
+$("edit-room-random").addEventListener("click", () => { $("edit-room-code").value = generateRandomCode(); });
+
+$("edit-room-confirm").addEventListener("click", async () => {
+  const name = $("edit-room-name").value.trim();
+  const code = $("edit-room-code").value.trim();
+  $("edit-room-error").textContent = "";
+  if (!name) { $("edit-room-error").textContent = "채팅방 이름을 입력하세요."; return; }
+  try {
+    await updateDoc(doc(db, "chatrooms", currentRoomId), {
+      name,
+      code: code || null
+    });
+    $("chat-room-name").textContent = name;
+    $("chat-room-meta").textContent = code ? "입장 코드 있음" : "공개 채팅방";
+    closeModal("edit-room-modal");
+  } catch (e) {
+    $("edit-room-error").textContent = "수정 실패: " + e.message;
+  }
+});
+
+$("edit-room-delete").addEventListener("click", async () => {
+  if (!confirm("이 채팅방을 삭제하시겠습니까? 모든 메시지가 함께 삭제되지는 않으며, 방 정보만 제거됩니다.")) return;
+  try {
+    // 메시지들도 함께 삭제
+    const msgsSnap = await getDocs(collection(db, "chatrooms", currentRoomId, "messages"));
+    await Promise.all(msgsSnap.docs.map(d => deleteDoc(d.ref)));
+    await deleteDoc(doc(db, "chatrooms", currentRoomId));
+    closeModal("edit-room-modal");
+    $("chat-view").classList.add("hidden");
+    $("empty-state").classList.remove("hidden");
+    currentRoomId = null;
+  } catch (e) {
+    alert("삭제 실패: " + e.message);
   }
 });
 
